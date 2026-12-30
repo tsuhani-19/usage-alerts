@@ -7,6 +7,7 @@ const HOUR = 3_600_000
 const SLACK = 'https://hooks.slack.com/services/T0/B0/SECRET'
 const START = Date.UTC(2026, 11, 30, 8)
 let copies = 0
+let busy = 0 // requests and saves under way, in any session
 
 // The parts every open session on one computer shares.
 function computer() {
@@ -20,7 +21,7 @@ async function session(m, options = {}, { isInteractive = true, limits = [] } = 
   const hooks = {}, timers = [], logs = []
   register((name, a, b) => { hooks[name] = b ?? a }, { name: 'Asha', group_link: SLACK, ...options })
   const s = { limits, logs, commands: [] }
-  const pause = () => new Promise(done => setImmediate(done)) // lets other sessions cut in
+  const pause = async () => { busy++; await new Promise(done => setImmediate(done)); busy-- } // lets other sessions cut in
   const $ = {
     clock: { now: async () => m.now, every: (ms, fn) => timers.push(fn) },
     command: { register: async c => { if (m.taken) throw new Error('taken'); s.commands.push(c) } },
@@ -36,7 +37,7 @@ async function session(m, options = {}, { isInteractive = true, limits = [] } = 
         return { isSet: true, version: version + 1 }
       },
     },
-    http: { fetch: async (url, init) => { await pause(); const r = m.reply(); if (r instanceof Error) throw r; if (r.ok) m.posts.push({ url, ...JSON.parse(init.body) }); return r } },
+    http: { fetch: async (url, init) => { if (m.discord) return m.discord(url, init); await pause(); const r = m.reply(); if (r instanceof Error) throw r; if (r.ok) m.posts.push({ url, ...JSON.parse(init.body) }); return r } },
     ui: {
       invalidate() {}, log: t => logs.push(t), toast: t => m.toasts.push(t),
       notify: async t => { const r = m.notify(); if (r instanceof Error) throw r; m.popups.push(t); return r },
@@ -277,4 +278,116 @@ test('times are read in the ways people write them', () => {
   assert.deepEqual(core.parseTimes('9 AM, 6 PM'), [540, 1080]); assert.deepEqual(core.parseTimes('18:30;9.05,9:05am, 12am, 12 pm, 0:15'), [0, 15, 545, 720, 1110])
   for (const none of ['', 'off', undefined, 'morning', '25:00', '13 pm', '9:75', '0 am']) assert.deepEqual(core.parseTimes(none), [])
   assert.deepEqual([0, 545, 720, 1110].map(core.timeName), ['12:00 AM', '9:05 AM', '12:00 PM', '6:30 PM'])
+})
+
+// ---------- the team board ----------
+
+// A stand-in for one Discord webhook. Requests take a random time, so writes really collide.
+function fakeDiscord() {
+  const d = { name: 'My webhook', messages: new Map(), chats: [], calls: 0, writes: 0, down: false, next: 100000000000000000n }
+  d.fetch = async (url, init) => {
+    d.calls++
+    busy++; for (let i = Math.random() * 6; i > 0; i--) await new Promise(done => setImmediate(done)); busy--
+    if (d.down) throw new Error('offline ' + url)
+    const u = new URL(url), id = u.pathname.match(/messages\/(\d+)$/)?.[1], body = init.body && JSON.parse(init.body)
+    const ok = (value, status = 200) => ({ ok: true, status, text: value ? JSON.stringify(value) : '' })
+    if (id) {
+      if (!d.messages.has(id)) return { ok: false, status: 404, text: '' }
+      if (init.method === 'DELETE') { d.messages.delete(id); return ok(undefined, 204) }
+      if (init.method === 'PATCH') { d.messages.set(id, body); d.writes++ }
+      return ok(d.messages.get(id))
+    }
+    if (init.method === 'GET') return ok({ name: d.name })
+    if (init.method === 'PATCH') { assert.doesNotMatch(body.name, /discord|clyde/i); d.name = body.name; return ok({}) }
+    if (!body.embeds) { d.chats.push(body.content); return ok(undefined, 204) }
+    const made = String(d.next++); d.messages.set(made, body); d.writes++
+    return ok(u.searchParams.get('wait') === 'true' ? { id: made } : undefined)
+  }
+  d.board = () => d.messages.get(d.name.split(' ').at(-1))?.embeds[0].description ?? ''
+  return d
+}
+const HOOK = 'https://discord.com/api/webhooks/1/SECRET'
+// Waits until no plugin has a request or a save under way.
+const settle = async () => {
+  for (let quiet = 0; quiet < 5; quiet = busy ? 0 : quiet + 1) await new Promise(done => setImmediate(done))
+}
+async function person(discord, name, options = {}) {
+  const m = computer(); m.discord = discord.fetch
+  const s = await session(m, { name, group_link: HOOK, board: true, alert_at: '100', popups: false, ...options })
+  return Object.assign(s, { m })
+}
+
+test('board: looks as designed and suggests the right person', async () => {
+  const d = fakeDiscord(), team = {}
+  for (const name of ['Priya', 'Tsuhani', 'Rahul', 'Aman']) team[name] = await person(d, name)
+  await team.Priya.measure(week(18)); await settle(); await team.Tsuhani.measure(week(22)); await settle()
+  await team.Rahul.measure(five(76), week(40)); await settle(); await team.Aman.measure(five(100), week(50)); await settle()
+  const rows = d.board().split('\n')
+  assert.match(rows[0], /^🟢 \*\*Priya\*\*: 82% left · <t:\d+:R>$/); assert.match(rows[1], /^🟢 \*\*Tsuhani\*\*: 78% left/)
+  assert.match(rows[2], /^🟠 \*\*Rahul\*\*: 24% left, resets <t:\d+:R>/); assert.match(rows[3], /^⛔ \*\*Aman\*\*: 0% left, resets/)
+  assert.equal(rows[5], '💡 Best person for a big task now: **Priya**'); assert.equal(d.messages.size, 1)
+  const words = await team.Aman.run('board')
+  assert.match(words, /^📋 Who has Claude left\?\n🟢 Priya: 82% left \(0m ago\)/); assert.match(words, /🟠 Rahul: 24% left, resets in 3h 0m/)
+})
+
+test('board: ten computers at the same moment end with one board and nobody missing (200 rounds)', async () => {
+  let collided = 0
+  for (let round = 0; round < 200; round++) {
+    const d = fakeDiscord(), team = await Promise.all(Array.from({ length: 10 }, (_, i) => person(d, `P${i}`)))
+    await Promise.all(team.map((s, i) => s.measure(week(i * 7)))); await settle()
+    if ((d.messages.size > 1 || d.board().split('\n').length < 12)) collided++
+    for (let minute = 1; minute <= 12; minute++) {
+      for (const s of team) s.m.now += 60_000
+      // Real computers check at different seconds of the minute; a few still overlap here.
+      for (let i = 0; i < 10; i += 3) { await Promise.all(team.slice(i, i + 3).map(s => s.tick())); await settle() }
+    }
+    assert.equal(d.messages.size, 1, 'one board'); for (let i = 0; i < 10; i++) assert.match(d.board(), new RegExp(`\\*\\*P${i}\\*\\*: ${100 - i * 7}% left`))
+  }
+  assert.ok(collided > 100, `the test really collides (${collided} of 200)`)
+})
+
+test('board: quiet when nothing changes, and one visit for many sessions', async () => {
+  const d = fakeDiscord(), m = computer(); m.discord = d.fetch
+  const o = { name: 'Asha', group_link: HOOK, board: true, popups: false }, all = await Promise.all([1, 2, 3, 4].map(() => session(m, o)))
+  await Promise.all(all.map(s => s.measure(week(20)))); await settle(); assert.equal(d.messages.size, 1)
+  const writes = d.writes; for (let i = 0; i < 60; i++) { m.now += 60_000; await Promise.all(all.map(s => s.tick())); await settle() }
+  assert.equal(d.writes, writes); assert.ok(d.calls < 16, `${d.calls} requests in an hour`)
+  await all[0].measure(week(21)); await settle(); assert.match(d.board(), /79% left/)
+})
+
+test('board: resets pass, old people leave, a deleted board comes back', async () => {
+  const d = fakeDiscord(), a = await person(d, 'Aman'), b = await person(d, 'Bina')
+  await a.measure(five(100)); await settle(); await b.measure(week(60, START + 400 * HOUR)); await settle(); assert.match(d.board(), /💡 Best .*Bina/)
+  b.m.now += 4 * HOUR; await b.tick(); await settle(); assert.match(d.board(), /🟢 \*\*Aman\*\*: 100% left ·/)
+  b.m.now += 8 * 24 * HOUR; await b.measure(week(61, START + 400 * HOUR)); await settle(); assert.doesNotMatch(d.board(), /Aman/)
+  d.messages.clear(); b.m.now += HOUR; await b.tick(); await settle(); assert.match(d.board(), /Bina/); assert.equal(d.messages.size, 1)
+  await b.measure(week(90, START + 400 * HOUR)); b.m.now += 2 * 60_000; await b.tick(); await settle(); assert.match(d.board(), /Nobody has much left/)
+})
+
+test('board: Discord down, link never shown, alerts unaffected', async () => {
+  const d = fakeDiscord(), s = await person(d, 'Asha', { alert_at: '50' }); d.down = true
+  await s.measure(week(60)); await settle(); for (let i = 0; i < 12; i++) { s.m.now += 60_000; await s.tick(); await settle() }
+  assert.match(await s.run('board'), /Board not updated: discord could not be reached/)
+  assert.doesNotMatch(JSON.stringify([s.logs, s.m.toasts, [...s.m.store.values()]]), /SECRET/)
+  d.down = false; for (let i = 0; i < 40; i++) { s.m.now += 60_000; await s.tick(); await settle() }
+  assert.match(d.board(), /Asha/); assert.equal(d.chats.length, 1); assert.match(d.chats[0], /60% used/)
+})
+
+test('board: only for Discord, with a name, when turned on; odd names stay tidy', async () => {
+  const d = fakeDiscord()
+  for (const o of [{ board: false }, { name: '' }, { name: '***' }]) { const s = await person(d, 'X', o); await s.measure(week(20)); await settle(); assert.equal(d.messages.size, 0) }
+  const slack = await person(d, 'X', { group_link: SLACK }); assert.match(await slack.run('board'), /needs a Discord/)
+  const odd = await person(d, 'आशा **@everyone**\n🟢 | x: 5% left'); await odd.measure(week(20)); await settle()
+  assert.match(d.board(), /^🟢 \*\*आशा @everyone 🟢 x 5% left\*\*: 80% left/); odd.m.now += 60_000; await odd.tick(); await settle(); assert.equal(d.board().split('\n').length, 3)
+  const twice = await person(d, 'आशा @everyone 🟢 x 5% left'); twice.m.now += 5000; await twice.measure(week(30)); await settle()
+  assert.equal(d.board().split('\n').length, 3); assert.match(d.board(), /70% left/) // one person, two computers
+  const oneOff = computer(); oneOff.discord = d.fetch; const p = await session(oneOff, { name: 'Run', group_link: HOOK, board: true }, { isInteractive: false })
+  await p.measure(week(10)); await settle(); assert.doesNotMatch(d.board(), /Run/)
+})
+
+test('board: a very large group stays inside the size Discord allows', async () => {
+  const { writeBoard, readBoard, mergeBoard } = await import('../plugins/usage-alerts/hooks/board.js')
+  const many = mergeBoard(Array.from({ length: 150 }, (_, i) => ({ name: `Person number ${i}`, left: i % 101, resetsAt: START / 1000 + 9e5, seen: START / 1000 })), START)
+  const text = writeBoard(many, START); assert.ok(text.length <= 4096); assert.ok(readBoard(text).length > 40)
+  assert.equal(writeBoard(mergeBoard(readBoard(text), START), START), text)
 })

@@ -1,7 +1,7 @@
 {
   "name": "usage-alerts",
   "displayName": "Usage Alerts",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Shows how much of your 5-hour and weekly limits is used, left, and when they reset. Alerts you and your group chat on Slack, Discord or Telegram.",
   "author": { "name": "Usage Alerts" },
   "license": "MIT",
@@ -47,6 +47,12 @@
       "title": "Daily summary times",
       "description": "Sends your usage every day at these times, such as 9 AM, 6 PM. Type off for none.",
       "default": "9 AM, 6 PM"
+    },
+    "board": {
+      "type": "boolean",
+      "title": "Show me on the team board (Discord)",
+      "description": "One message in the channel that shows who has Claude left. It updates by itself.",
+      "default": true
     },
     "popups": {
       "type": "boolean",

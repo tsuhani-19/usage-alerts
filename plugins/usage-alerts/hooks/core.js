@@ -95,6 +95,7 @@ export function parseOptions(options) {
     levels: parseLevels(o.alert_at),
     times: parseTimes(o.daily_at),
     popups: o.popups !== false,
+    board: o.board === true,
     showBar: o.show_bar !== false,
   }
 }
@@ -288,7 +289,7 @@ export function shareText(usage, name, message, type) {
 // The web request that posts `text` to the group.
 export function chatRequest(target, text) {
   const body = target.type === 'telegram' ? { chat_id: target.chat, text }
-    : target.type === 'discord' ? { content: text, allowed_mentions: { parse: [] } }
+    : target.type === 'discord' ? { username: 'Usage Alerts', content: text, allowed_mentions: { parse: [] } }
     : { text }
   return {
     url: target.url,

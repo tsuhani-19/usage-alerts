@@ -5,20 +5,26 @@
 // a level is crossed or a limit resets. It never reads prompts, code or logins.
 // core.js decides; this file talks to Claude Code.
 import {
-  alertText, barParts, chatRequest, claim, cleanState, groupAlert, limitLine, observe, parseOptions, readLimits, settle, shareText,
+  alertText, barParts, chatRequest, claim, cleanState, countdown, groupAlert, limitLine, observe, parseOptions, readLimits, settle, shareText,
   tidy, timeName,
 } from './core.js'
+import {
+  boardIsDue, boardText, cleanBoardState, discord, leaseBoard, myEntry, visitBoard,
+} from './board.js'
 
 const COMMAND = 'usage-alerts'
 const HELP = [
   '/usage-alerts                   show your usage and settings',
   '/usage-alerts share             post your usage to the group now',
   '/usage-alerts share <message>   post your usage with a message',
+  '/usage-alerts board             see who in your group has Claude left',
   '/usage-alerts test              send a test alert',
 ].join('\n')
 
 let config = parseOptions({})
 let shown = {} // what the bar draws
+let seenAt = 0 // when Claude Code last reported fresh figures
+let keepsBoard = false // only a session that stays open looks after the board
 
 export function register(on, options) {
   config = parseOptions(options)
@@ -26,6 +32,7 @@ export function register(on, options) {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     if (e.isInteractive) {
+      keepsBoard = true
       // Keeps the countdown fresh, and notices resets while nobody is typing.
       $.clock.every(60_000, () => update($))
       await update($)
@@ -34,7 +41,7 @@ export function register(on, options) {
       await $.command.register({
         name: COMMAND,
         description: 'See your usage limits, or share them with your group',
-        argumentHint: '[share <message> | test]',
+        argumentHint: '[share <message> | board | test]',
       })
     } catch {
       $.ui.toast('Another plugin already uses /usage-alerts. Alerts still work.')
@@ -78,7 +85,7 @@ async function change($, edit) {
   return undefined // very busy: the next update tries again
 }
 
-async function update($, rateLimits) {
+async function update($, rateLimits, withBoard = true) {
   try {
     const now = await $.clock.now()
     const usage = readLimits(rateLimits ?? (await $.session.usage()).rateLimits)
@@ -92,12 +99,43 @@ async function update($, rateLimits) {
     const current = Object.entries(usage).filter(([, w]) => w.resetsAt === undefined || w.resetsAt > now)
     shown = { ...Object.fromEntries(current), ...due.windows }
     $.ui.invalidate('ui.render')
+    if (rateLimits) seenAt = now
+    // Not awaited: the board must never hold up the session.
+    if (withBoard && keepsBoard) void refreshBoard($, now)
     if (due.alerts.length) await deliver($, due.alerts)
   } catch (error) {
     // Never disturb the session. The next update tries again.
     $.ui.log(`usage check failed: ${error?.message ?? error}`, { to: 'debug' })
   }
 }
+
+// Visits the team board when it is this session's turn. Problems wait for the next visit.
+async function refreshBoard($, now) {
+  if (!config.board || config.target.type !== 'discord' || config.name === 'Someone' || !seenAt) return
+  const mine = myEntry(config.name, shown, seenAt)
+  if (!mine) return
+  try {
+    const saved = await $.store.get('board', { isVersioned: true })
+    const state = cleanBoardState(saved.value)
+    if (!boardIsDue(state, mine, now)) return
+    const turn = await $.store.set('board', leaseBoard(state, now), { ifVersion: saved.version })
+    if (!turn.isSet) return // another session on this computer has it
+    const next = { at: now, busyUntil: 0, left: mine.left, resetsAt: mine.resetsAt }
+    try {
+      const visit = await visitBoard(discord(config.target.url, (url, init) => $.http.fetch(url, init)), mine, state.made, now)
+      if (visit.made) next.made = visit.made
+      next.checkBack = visit.wrote === true
+    } catch (error) {
+      next.error = boardProblem(error)
+      if (state.made) next.made = state.made
+    }
+    await $.store.set('board', JSON.parse(JSON.stringify(next)))
+  } catch (error) {
+    $.ui.log(`board not updated: ${boardProblem(error)}`, { to: 'debug' })
+  }
+}
+
+const boardProblem = error => error?.status ? refusal('discord', error.status) : 'discord could not be reached'
 
 async function deliver($, alerts) {
   const outcomes = new Map()
@@ -155,9 +193,24 @@ async function runCommand($, args) {
     const error = await post($, `👋 Test from ${config.name.replace(/[<>&]/g, '')}: usage alerts are connected.`)
     return error ? `Test failed: ${error}.` : `Test sent to ${target.type}. Check your group.`
   }
-  if (action && action !== 'share' && action !== 'status') return HELP
+  if (action && !['share', 'board', 'status'].includes(action)) return HELP
 
-  await update($)
+  await update($, undefined, action !== 'board') // the board command makes the visit itself
+  if (action === 'board') {
+    if (target.type !== 'discord') return 'The team board needs a Discord group link.'
+    if (config.board && config.name === 'Someone') return 'Add your name first, with /plugin configure usage-alerts@usage-alerts.'
+    const now = await $.clock.now()
+    // Figures from an earlier session are still true, only older.
+    const mine = config.board ? myEntry(config.name, shown, seenAt || now) : undefined
+    try {
+      const made = cleanBoardState(await $.store.get('board')).made
+      const visit = await visitBoard(discord(target.url, (url, init) => $.http.fetch(url, init)), mine, made, now)
+      if (visit.made) await $.store.set('board', { at: now, busyUntil: 0, checkBack: true, made: visit.made })
+      return visit.people.length ? boardText(visit.people, now, countdown) : 'The board is empty. Send Claude one message first.'
+    } catch (error) {
+      return `Board not updated: ${boardProblem(error)}.`
+    }
+  }
   if (action === 'share') {
     if (target.type === 'none') return target.problem ?? 'No group chat is connected. Add one with /plugin configure usage-alerts@usage-alerts.'
     if (!Object.keys(shown).length && !message) return 'No usage to share yet. Send Claude one message first.'
