@@ -16,7 +16,7 @@ const DEFAULT_LEVELS = [50, 75, 90, 100]
 // The links that can post to a group. Text around a link, or a missing https://, does no harm.
 const LINKS = {
   slack: /(?<![\w.-])hooks\.slack\.com\/services\/[\w/-]+/,
-  discord: /(?<![\w.-])(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+(?:\?thread_id=\d+)?/,
+  discord: /(?<![\w.-])(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/(?:(?!https?:)[\w-])+(?:\?thread_id=\d+)?/,
 }
 
 const isNumber = value => typeof value === 'number' && Number.isFinite(value)

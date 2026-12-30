@@ -1,7 +1,7 @@
 {
   "name": "usage-alerts",
   "displayName": "Usage Alerts",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Shows how much of your 5-hour and weekly limits is used, left, and when they reset. Alerts you and your group chat on Slack, Discord or Telegram.",
   "author": { "name": "Usage Alerts" },
   "license": "MIT",

@@ -129,12 +129,18 @@ async function post($, text) {
   try {
     const response = await $.http.fetch(url, init)
     if (response.ok) return ''
-    return [400, 401, 403, 404, 410].includes(response.status)
-      ? `${config.target.type} refused the message (${response.status}), so check the link`
-      : `${config.target.type} answered with error ${response.status}`
+    return refusal(config.target.type, response.status)
   } catch {
     return `${config.target.type} could not be reached`
   }
+}
+
+function refusal(type, status) {
+  if (type === 'discord' && status === 401) return 'discord says part of the link is wrong (401), so copy the whole link again'
+  if (type === 'discord' && status === 404) return 'discord says this webhook was deleted (404), so make a new one'
+  return [400, 401, 403, 404, 410].includes(status)
+    ? `${type} refused the message (${status}), so check the link`
+    : `${type} answered with error ${status}`
 }
 
 async function runCommand($, args) {

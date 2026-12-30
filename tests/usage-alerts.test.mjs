@@ -223,9 +223,16 @@ test('personal messages: on alerts and typed with share', async () => {
 
 test('a link pasted untidily still works, and always goes to the real service', () => {
   const good = 'https://discord.com/api/webhooks/123/aB_c-9'
-  for (const text of [good, ` "${good}" `, `<${good}>`, `${good} is my link`, `link: ${good}`, 'discord.com/api/webhooks/123/aB_c-9', 'http://discord.com/api/webhooks/123/aB_c-9', 'https://discord.com/api/web\nhooks/123/aB_c-9', `\u200b${good}\ufeff`, `https://evil.io/?u=${good}`, `${good}/`]) {
+  for (const text of [good, ` "${good}" `, `<${good}>`, `${good} is my link`, `link: ${good}`, 'discord.com/api/webhooks/123/aB_c-9', 'http://discord.com/api/webhooks/123/aB_c-9', 'https://discord.com/api/web\nhooks/123/aB_c-9', `\u200b${good}\ufeff`, `https://evil.io/?u=${good}`, `${good}/`, good + good]) {
     assert.deepEqual(core.parseTarget(text), { type: 'discord', url: good }, text)
   }
   assert.equal(core.parseTarget(good + '?thread_id=55').url, good + '?thread_id=55')
   assert.equal(core.parseTarget('https://canary.discord.com/api/v10/webhooks/1/a').url, 'https://canary.discord.com/api/v10/webhooks/1/a')
+})
+
+test('Discord refusals say what to fix', async () => {
+  const m = computer(), s = await session(m, { group_link: 'https://discord.com/api/webhooks/1/abc' })
+  m.reply = () => ({ ok: false, status: 401 }); assert.match(await s.run('test'), /part of the link is wrong/)
+  m.reply = () => ({ ok: false, status: 404 }); assert.match(await s.run('share hi'), /webhook was deleted/)
+  m.reply = () => ({ ok: false, status: 500 }); assert.match(await s.run('test'), /error 500/)
 })
