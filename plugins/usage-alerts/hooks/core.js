@@ -12,7 +12,33 @@ const SAME_WINDOW = 10 * MINUTE
 // How long one session holds an alert while sending it, before another may try.
 const LEASE = MINUTE
 const MAX_RETRY = HOUR
+// A summary due while Claude Code was closed is still sent this long afterwards.
+const DAILY_LATE = 4 * HOUR
 const DEFAULT_LEVELS = [50, 75, 90, 100]
+// Times of day as minutes after midnight: '9 AM, 18:30' is [540, 1110]. Anything else is left out.
+export function parseTimes(text) {
+  const times = String(text ?? '').toLowerCase().split(/[,;]+/).map(part => {
+    const [, hour, minute = '0', half] = part.trim().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/) ?? []
+    const h = Number(hour), m = Number(minute)
+    if (hour === undefined || m > 59 || (half ? h < 1 || h > 12 : h > 23)) return NaN
+    return (half ? h % 12 + (half === 'pm' ? 12 : 0) : h) * 60 + m
+  })
+  return [...new Set(times.filter(isNumber))].sort((a, b) => a - b)
+}
+
+export function timeName(minutes) {
+  const hour = Math.floor(minutes / 60)
+  return `${hour % 12 || 12}:${String(minutes % 60).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
+}
+
+// The newest summary time that has passed, today or yesterday, on this computer's clock.
+function lastDue(times, now) {
+  const d = new Date(now)
+  const passed = [0, -1].flatMap(day => times.map(t =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, Math.floor(t / 60), t % 60).getTime()))
+  return Math.max(...passed.filter(at => at <= now))
+}
+
 // The links that can post to a group. Text around a link, or a missing https://, does no harm.
 const LINKS = {
   slack: /(?<![\w.-])hooks\.slack\.com\/services\/[\w/-]+/,
@@ -67,6 +93,7 @@ export function parseOptions(options) {
     message: tidy(o.message, 500),
     target: parseTarget(o.group_link, o.telegram_chat_id),
     levels: parseLevels(o.alert_at),
+    times: parseTimes(o.daily_at),
     popups: o.popups !== false,
     showBar: o.show_bar !== false,
   }
@@ -97,19 +124,22 @@ export function cleanState(raw) {
     }
   }
   for (const a of Array.isArray(raw.queue) ? raw.queue : []) {
-    const isAlert = isObject(a) && KINDS.includes(a.limit) && isNumber(a.id) && isNumber(a.expires) &&
+    const isAlert = isObject(a) && isNumber(a.id) && isNumber(a.expires) &&
       isNumber(a.notBefore) && isNumber(a.failures)
-    if (isAlert && (a.kind === 'reset' || (a.kind === 'used' && isNumber(a.used) && isNumber(a.resetsAt)))) {
+    const isComplete = a?.kind === 'daily' ? isNumber(a.due) && isObject(a.usage)
+      : KINDS.includes(a?.limit) && (a.kind === 'reset' || (a.kind === 'used' && isNumber(a.used) && isNumber(a.resetsAt)))
+    if (isAlert && isComplete) {
       state.queue.push({ ...a })
     }
   }
   if (isNumber(raw.nextId)) state.nextId = raw.nextId
+  if (isNumber(raw.dailyUpTo)) state.dailyUpTo = raw.dailyUpTo
   if (typeof raw.lastError === 'string') state.lastError = raw.lastError
   return state
 }
 
 // Takes the newest figures into the state and queues every alert now due.
-export function observe(raw, usage, levels, now) {
+export function observe(raw, usage, { levels, times }, now) {
   const state = cleanState(raw)
   const add = alert => state.queue.push({ id: state.nextId++, notBefore: 0, failures: 0, ...alert })
   const addReset = (kind, w) => {
@@ -145,6 +175,16 @@ export function observe(raw, usage, levels, now) {
     if (crossed.length) {
       held.alerted = Math.max(...crossed)
       add({ kind: 'used', limit: kind, used: held.used, resetsAt: held.resetsAt, expires: held.resetsAt })
+    }
+  }
+  if (times.length) {
+    state.dailyUpTo ??= now // the first summary is the next one due, not an old one
+    const due = lastDue(times, now)
+    const hasUsage = Object.keys(state.windows).length > 0
+    if (due > state.dailyUpTo && now < due + DAILY_LATE && hasUsage) {
+      state.dailyUpTo = due
+      const latest = Object.fromEntries(Object.entries(state.windows).map(([kind, w]) => [kind, { used: w.used, resetsAt: w.resetsAt }]))
+      add({ kind: 'daily', due, usage: latest, expires: due + DAILY_LATE })
     }
   }
   state.queue = state.queue.filter(alert => now < alert.expires)
@@ -227,9 +267,17 @@ export function groupAlert(alert, { name, message, target }) {
 
 export function alertText(alert, name, type = 'none') {
   const who = name ? `${forChat(name, type)}: ` : ''
+  if (alert.kind === 'daily') return dailyText(alert, name, type)
   if (alert.kind === 'reset') return `✅ ${who}${LABELS[alert.limit]} has reset. Good to go.`
   const icon = alert.used >= 100 ? '⛔' : alert.used >= 90 ? '🔴' : alert.used >= 75 ? '🟠' : '🟡'
   return `${icon} ${who}${limitLine(alert.limit, alert, type)}`
+}
+
+function dailyText({ due, usage }, name, type) {
+  const hour = new Date(due).getHours()
+  const hello = hour < 12 ? '☀️ Good morning' : hour < 17 ? '🌤️ Good afternoon' : '🌙 Good evening'
+  const who = name ? `${forChat(name, type)}'s Claude usage` : 'Your Claude usage'
+  return [`${hello}! ${who}:`, ...KINDS.filter(k => usage[k]).map(k => limitLine(k, usage[k], type))].join('\n')
 }
 
 export function shareText(usage, name, message, type) {

@@ -6,7 +6,7 @@
 // core.js decides; this file talks to Claude Code.
 import {
   alertText, barParts, chatRequest, claim, cleanState, groupAlert, limitLine, observe, parseOptions, readLimits, settle, shareText,
-  tidy,
+  tidy, timeName,
 } from './core.js'
 
 const COMMAND = 'usage-alerts'
@@ -83,7 +83,7 @@ async function update($, rateLimits) {
     const now = await $.clock.now()
     const usage = readLimits(rateLimits ?? (await $.session.usage()).rateLimits)
     const due = await change($, raw => {
-      const state = observe(raw, usage, config.levels, now)
+      const state = observe(raw, usage, config, now)
       const alerts = claim(state, now)
       return { state, result: { alerts, windows: state.windows } }
     })
@@ -174,6 +174,7 @@ async function runCommand($, args) {
     `Group chat: ${target.problem ?? (target.type === 'none' ? 'not connected' : target.type)}`,
     `Your message: ${config.message || 'none'}`,
     `Alerts at: ${config.levels.map(level => `${level}%`).join(', ')}`,
+    `Daily summary at: ${config.times.map(timeName).join(', ') || 'off'} (your computer's time)`,
     ...(lastError && target.type !== 'none' ? [`Last alert is waiting to be sent again: ${lastError}`] : []),
     '',
     HELP,

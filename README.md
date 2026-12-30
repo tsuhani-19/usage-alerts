@@ -9,6 +9,7 @@ See how much of your Claude limits is used, how much is left, and when they rese
 - **Usage bar** above the message box, for the 5-hour and weekly limits
 - **Alerts** at 50, 75, 90 and 100%, or the levels you choose, and when a limit resets
 - **Group chat** on Slack, Discord or Telegram, so everyone sees each person's alerts
+- **Daily summary** every morning and evening, at 9 AM and 6 PM or the times you choose
 - **Your own message**, added to every alert you send to the group, or typed when you share
 
 ## Install
@@ -42,6 +43,7 @@ One person makes it, and everyone in the group uses the same one. Anyone who has
 
 - Each person needs their own Claude account and installs the plugin themselves. Anthropic's terms don't allow sharing one login.
 - Usage comes from Claude Code, so it updates while Claude Code is open. If it's closed when a limit resets, the reset message comes when you next open it, or not at all if it's old news.
+- The daily summary shows the latest figures Claude Code has. If it's closed at that time, the summary goes out when you open it within the next 4 hours. To stop it, set **Daily summary times** to `off`.
 - API key accounts have no plan limits, so there is nothing to show.
 
 ## Privacy

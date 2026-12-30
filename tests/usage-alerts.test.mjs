@@ -236,3 +236,45 @@ test('Discord refusals say what to fix', async () => {
   m.reply = () => ({ ok: false, status: 404 }); assert.match(await s.run('share hi'), /webhook was deleted/)
   m.reply = () => ({ ok: false, status: 500 }); assert.match(await s.run('test'), /error 500/)
 })
+
+const local = (day, h, m = 0) => new Date(2026, 11, day, h, m).getTime()
+const daily = { daily_at: '9 AM, 6 PM' }
+
+test('daily summary: morning and evening, once each, from any number of sessions', async () => {
+  const m = computer(); m.now = local(30, 8); const all = await Promise.all([1, 2, 3].map(() => session(m, { ...daily, message: 'Go easy' })))
+  const tick = async () => { await Promise.all(all.map(s => s.tick())) }
+  await all[0].measure(five(30, local(30, 20)), week(22, local(36, 8))); assert.equal(m.posts.length, 0)
+  m.now = local(30, 9); await tick(); await tick(); assert.equal(m.posts.length, 1); assert.equal(m.popups.length, 1)
+  assert.match(texts(m)[0], /^☀️ Good morning! Asha's Claude usage:\n5-hour limit: 30% used, 70% left.*\nWeekly limit: 22% used, 78% left.*\n💬 Go easy$/)
+  assert.match(m.popups[0], /^☀️ Good morning! Your Claude usage:/)
+  m.now = local(30, 17, 59); await tick(); assert.equal(m.posts.length, 1)
+  m.now = local(30, 18); await tick(); assert.match(texts(m)[1], /^🌙 Good evening! /)
+  for (const s of all) s.limits = []
+  m.now = local(31, 9, 1); await tick(); assert.equal(m.posts.length, 3); assert.doesNotMatch(texts(m)[2], /5-hour/)
+})
+
+test('daily summary: late when just opened, skipped when too late, never on install', async () => {
+  const m = computer(); m.now = local(30, 10); let s = await session(m, daily)
+  await s.measure(week(22, local(36, 8))); assert.equal(m.posts.length, 0) // installed after 9
+  m.now = local(31, 11, 30); s = await session(m, daily); assert.equal(m.posts.length, 1) // opened late in the morning
+  m.now = local(31, 23); s = await session(m, daily); await s.tick(); assert.equal(m.posts.length, 1) // evening long gone
+  m.now = local(32, 9); await s.tick(); assert.equal(m.posts.length, 2)
+  const fresh = computer(); fresh.now = local(30, 8); const f = await session(fresh, daily)
+  fresh.now = local(30, 9); await f.tick(); assert.equal(fresh.posts.length, 0) // nothing known yet
+  await f.measure(week(5, local(36, 8))); assert.equal(fresh.posts.length, 1)
+  const off = computer(); off.now = local(30, 8); const o = await session(off, { daily_at: 'off' }); await o.measure(week(5, local(36, 8)))
+  off.now = local(30, 9); await o.tick(); assert.equal(off.posts.length, 0); assert.match(await o.run(), /Daily summary at: off/)
+  assert.match(await s.run(), /Daily summary at: 9:00 AM, 6:00 PM/)
+})
+
+test('daily summary: a chat that is down gets it later', async () => {
+  const m = computer(); m.now = local(30, 8); const s = await session(m, daily); await s.measure(week(22, local(36, 8)))
+  m.reply = () => new Error('x'); m.now = local(30, 9); await s.tick(); m.reply = () => ({ ok: true, status: 200 })
+  m.now += 61_000; await s.tick(); assert.equal(m.posts.length, 1); assert.equal(m.popups.length, 1)
+})
+
+test('times are read in the ways people write them', () => {
+  assert.deepEqual(core.parseTimes('9 AM, 6 PM'), [540, 1080]); assert.deepEqual(core.parseTimes('18:30;9.05,9:05am, 12am, 12 pm, 0:15'), [0, 15, 545, 720, 1110])
+  for (const none of ['', 'off', undefined, 'morning', '25:00', '13 pm', '9:75', '0 am']) assert.deepEqual(core.parseTimes(none), [])
+  assert.deepEqual([0, 545, 720, 1110].map(core.timeName), ['12:00 AM', '9:05 AM', '12:00 PM', '6:30 PM'])
+})
