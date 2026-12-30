@@ -16,11 +16,10 @@ See how much of your Claude limits is used, how much is left, and when they rese
 You need Claude Code 2.1.326 or later and a Claude subscription. In Claude Code, run:
 
 ```
-/plugin marketplace add YOUR-GITHUB-NAME/usage-alerts
-/plugin install usage-alerts@usage-alerts
+/plugin install usage-alerts --marketplace tsuhani-19/usage-alerts
 ```
 
-Fill in your name and, if you want group alerts, the group chat link. If the questions don't appear, or to change an answer later, run `/plugin configure usage-alerts@usage-alerts`. Then run `/reload-plugins`, and `/usage-alerts test` to check it works.
+Fill in your name and, if you want group alerts, the group chat link. If the questions don't appear, or to change an answer later, run `/plugin configure usage-alerts@usage-alerts`. Then restart Claude Code and run `/usage-alerts test` to check it works.
 
 ### Get a group chat link
 
@@ -52,4 +51,3 @@ The plugin reads only your limit percentages and reset times. It never reads you
 ## Develop
 
 `npm test` runs the tests with Node 20 or later. `claude plugin validate --strict plugins/usage-alerts` checks the plugin.
-# usage-alerts
