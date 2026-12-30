@@ -160,7 +160,7 @@ test('Discord and Telegram', async () => {
 })
 
 test('links: only the real chat services are accepted', () => {
-  for (const bad of ['http://hooks.slack.com/services/x', 'https://hooks.slack.com.evil.io/services/x', 'https://evil.io/services/x', 'https://a@hooks.slack.com/services/x', 'https://discord.com/channels/1', 'https://hooks.slack.com:8443/services/x', 'hello', '123:a/b']) {
+  for (const bad of ['https://hooks.slack.com.evil.io/services/x', 'https://evil.io/services/x', 'https://discord.com/api/webhooks/abc', 'https://discord.com.evil.io/api/webhooks/1/a', 'https://xdiscord.com/api/webhooks/1/a', 'https://discord.com/channels/1', 'https://hooks.slack.com:8443/services/x', 'hello', '123:a/b']) {
     const target = core.parseTarget(bad); assert.equal(target.type, 'none', bad); assert.ok(target.problem); assert.ok(!target.problem.includes(bad))
   }
   assert.match(core.parseTarget('123:abc', '').problem, /group ID/)
@@ -219,4 +219,13 @@ test('personal messages: on alerts and typed with share', async () => {
   assert.equal(texts(fresh)[0], '📊 Asha\n💬 hello'); await f.measure(five(80)); assert.doesNotMatch(texts(fresh)[1], /💬/)
   const d = computer(), ds = await session(d, { message: '@everyone hi', group_link: 'https://discord.com/api/webhooks/1/abc' })
   await ds.measure(five(80)); assert.deepEqual(d.posts[0].allowed_mentions, { parse: [] })
+})
+
+test('a link pasted untidily still works, and always goes to the real service', () => {
+  const good = 'https://discord.com/api/webhooks/123/aB_c-9'
+  for (const text of [good, ` "${good}" `, `<${good}>`, `${good} is my link`, `link: ${good}`, 'discord.com/api/webhooks/123/aB_c-9', 'http://discord.com/api/webhooks/123/aB_c-9', 'https://discord.com/api/web\nhooks/123/aB_c-9', `\u200b${good}\ufeff`, `https://evil.io/?u=${good}`, `${good}/`]) {
+    assert.deepEqual(core.parseTarget(text), { type: 'discord', url: good }, text)
+  }
+  assert.equal(core.parseTarget(good + '?thread_id=55').url, good + '?thread_id=55')
+  assert.equal(core.parseTarget('https://canary.discord.com/api/v10/webhooks/1/a').url, 'https://canary.discord.com/api/v10/webhooks/1/a')
 })

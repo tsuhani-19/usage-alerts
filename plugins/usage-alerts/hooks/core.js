@@ -13,7 +13,11 @@ const SAME_WINDOW = 10 * MINUTE
 const LEASE = MINUTE
 const MAX_RETRY = HOUR
 const DEFAULT_LEVELS = [50, 75, 90, 100]
-const DISCORD_HOSTS = ['discord.com', 'discordapp.com', 'ptb.discord.com', 'canary.discord.com']
+// The links that can post to a group. Text around a link, or a missing https://, does no harm.
+const LINKS = {
+  slack: /(?<![\w.-])hooks\.slack\.com\/services\/[\w/-]+/,
+  discord: /(?<![\w.-])(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+(?:\?thread_id=\d+)?/,
+}
 
 const isNumber = value => typeof value === 'number' && Number.isFinite(value)
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -30,30 +34,27 @@ export function parseLevels(text) {
 
 // Works out which chat a link belongs to. `problem` is safe to show: it never repeats the link.
 export function parseTarget(link, chatId) {
-  const value = String(link ?? '').trim()
+  // Pasting can add line breaks and invisible characters.
+  const value = String(link ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
   const chat = String(chatId ?? '').trim()
   if (!value) return { type: 'none' }
-  if (/^\d+:[\w-]+$/.test(value)) {
+  for (const [type, pattern] of Object.entries(LINKS)) {
+    const found = value.match(pattern)
+    if (found) return { type, url: `https://${found[0]}` }
+  }
+  const token = value.match(/^["']?(\d+:[\w-]+)["']?$/)
+  if (token) {
     if (!/^(-?\d+|@\w+)$/.test(chat)) {
       return { type: 'none', problem: 'Telegram also needs the group ID, such as -1001234567890.' }
     }
-    return { type: 'telegram', url: `https://api.telegram.org/bot${value}/sendMessage`, chat }
+    return { type: 'telegram', url: `https://api.telegram.org/bot${token[1]}/sendMessage`, chat }
   }
-  let url
-  try {
-    url = new URL(value)
-  } catch {
-    return { type: 'none', problem: "The group link isn't a web link or a Telegram bot token." }
+  return {
+    type: 'none',
+    problem: `The saved group link (${value.length} characters) isn't one this plugin can use. ` +
+      'A Discord link starts with https://discord.com/api/webhooks/ and a Slack link with https://hooks.slack.com/services/. ' +
+      'Copy it again, then run /plugin configure usage-alerts@usage-alerts.',
   }
-  if (url.protocol === 'https:' && !url.port && !url.username) {
-    if (url.hostname === 'hooks.slack.com' && url.pathname.startsWith('/services/')) {
-      return { type: 'slack', url: url.href }
-    }
-    if (DISCORD_HOSTS.includes(url.hostname) && url.pathname.startsWith('/api/webhooks/')) {
-      return { type: 'discord', url: url.href }
-    }
-  }
-  return { type: 'none', problem: "The group link isn't a Slack or Discord webhook link." }
 }
 
 // One tidy line, cut to a length every chat accepts.
