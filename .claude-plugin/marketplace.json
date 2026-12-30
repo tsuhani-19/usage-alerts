@@ -1,0 +1,12 @@
+{
+  "name": "usage-alerts",
+  "description": "Usage limit alerts for Claude Code, for you and your group chat",
+  "owner": { "name": "Usage Alerts" },
+  "plugins": [
+    {
+      "name": "usage-alerts",
+      "source": "./plugins/usage-alerts",
+      "category": "productivity"
+    }
+  ]
+}

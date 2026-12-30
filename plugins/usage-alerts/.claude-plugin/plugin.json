@@ -1,0 +1,58 @@
+{
+  "name": "usage-alerts",
+  "displayName": "Usage Alerts",
+  "version": "1.1.0",
+  "description": "Shows how much of your 5-hour and weekly limits is used, left, and when they reset. Alerts you and your group chat on Slack, Discord or Telegram.",
+  "author": { "name": "Usage Alerts" },
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": ["usage", "limits", "alerts", "slack", "discord", "telegram"],
+  "engines": { "claude-code": ">=2.1.326" },
+  "network": {
+    "hosts": ["hooks.slack.com", "discord.com", "*.discord.com", "discordapp.com", "api.telegram.org"]
+  },
+  "userConfig": {
+    "name": {
+      "type": "string",
+      "title": "Your name",
+      "description": "How the group will see you in alerts",
+      "default": ""
+    },
+    "message": {
+      "type": "string",
+      "title": "Your message (optional)",
+      "description": "Added to every alert the group gets from you, such as: Please save heavy tasks for later",
+      "default": ""
+    },
+    "group_link": {
+      "type": "string",
+      "title": "Group chat link (optional)",
+      "description": "Paste a Slack or Discord webhook link, or a Telegram bot token. Leave empty for alerts on this computer only.",
+      "sensitive": true
+    },
+    "telegram_chat_id": {
+      "type": "string",
+      "title": "Telegram group ID (Telegram only)",
+      "description": "The group's number, which often starts with -, or @channelname",
+      "default": ""
+    },
+    "alert_at": {
+      "type": "string",
+      "title": "Alert at these percentages",
+      "description": "Numbers from 1 to 100, separated by commas",
+      "default": "50, 75, 90, 100"
+    },
+    "popups": {
+      "type": "boolean",
+      "title": "Show alerts on this computer",
+      "description": "Desktop notification, or a message inside Claude Code",
+      "default": true
+    },
+    "show_bar": {
+      "type": "boolean",
+      "title": "Show the usage bar",
+      "description": "Keep one line with your usage above the message box",
+      "default": true
+    }
+  }
+}
